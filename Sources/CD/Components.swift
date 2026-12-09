@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Shared look of the suite (from Mantainance and Scene): fixed measures, text tones that turn
+// Shared look of the suite (from Maintenance and Scene): fixed measures, text tones that turn
 // grey in an inactive window, larger toolbar icons, faint cards.
 
 enum Layout {
@@ -40,6 +40,30 @@ struct ToolbarDim: ViewModifier {
     func body(content: Content) -> some View {
         let color: Color = !isEnabled ? Tone.disabled : (state == .inactive ? Tone.inactive : Color(nsColor: .labelColor))
         return content.foregroundStyle(color)
+    }
+}
+
+/// The one type scale of the window: title, large, body, small.
+enum TypeScale {
+    static let title: CGFloat = 21
+    static let large: CGFloat = 15
+    static let body: CGFloat = 13
+    static let small: CGFloat = 11
+}
+
+/// Quiet text on the black window (numbers, durations, details): lighter than the system tertiary,
+/// which is too faint on pure black.
+extension Color {
+    static let quiet = Color.white.opacity(0.55)
+    static let soft = Color.white.opacity(0.68)
+}
+
+/// The thin line that separates areas on the black window (no panels).
+struct Hairline: View {
+    var vertical = false
+    var body: some View {
+        Rectangle().fill(Color.white.opacity(0.08))
+            .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
     }
 }
 

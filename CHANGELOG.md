@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Headphone equalizer, closed by default: "EQ" after the album's details (or ⌥⌘E) opens it below the disc; the window grows downwards and nothing above moves. Three knobs (Bass shelf at 105 Hz, Body bell at 500 Hz, Presence shelf at 5 kHz, ±6 dB): drag sideways or up to turn them, ⌥ for fine steps, double click for 0 dB. A switch (⌘E) turns it off for A/B listening. The level is lowered by the response's peak so boosts don't clip (shown next to the switch). Settings are kept between launches.
+- The equalizer runs inside the audio callback: opening the panel or turning a knob never touches the stream; changes glide (≈30 ms, coefficients interpolated per sample), so there are no clicks or zipper noise. Off or flat, the output is bit for bit what it was without it (`--render --eq …/--eq-at …` to test).
+- With no CD loaded the interface is grey instead of the system blue, and the equalizer's switch is disabled.
+- The window's frame animations (queue, equalizer) are driven by one animator: two at once now add up instead of fighting.
 - Covers embedded in WAV and AIFF files (an ID3 tag in an "id3 " chunk, as ffmpeg and most taggers write them) are shown: Core Audio reads their text but not their picture, so CD reads it itself.
 - The volume slider works: dragging it no longer moves the window (it is an AppKit control now). The scroll wheel over it changes the volume too.
 - Previous and next track use the double-arrow symbols of Apple Music.

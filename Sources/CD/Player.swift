@@ -39,6 +39,14 @@ final class Player: ObservableObject {
     /// Accent colour taken from the cover (nil: the system's).
     @Published private(set) var accent: Accent?
 
+    /// The interface's colour: the CD's; the system accent for a CD whose cover has none; grey with no CD.
+    var tint: NSColor {
+        if let a = accent {
+            return NSColor(name: nil) { ap in ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? a.dark : a.light }
+        }
+        return tracks.isEmpty ? .systemGray : .controlAccentColor
+    }
+
     private func applyVolume() {
         engine?.engine.mainMixerNode.outputVolume = muted ? 0 : Float(volume * volume)
     }
@@ -112,8 +120,9 @@ final class Player: ObservableObject {
             for i in tracks.indices {
                 let x = await Library.extras(tracks[i].url)
                 if x.disc != nil || x.albumArtist != nil { changed = true }
-                tracks[i].disc = x.disc
-                tracks[i].albumArtist = x.albumArtist
+                // Keep what the fast reader found (WAV/AIFF chunks) when this one has nothing.
+                tracks[i].disc = x.disc ?? tracks[i].disc
+                tracks[i].albumArtist = x.albumArtist ?? tracks[i].albumArtist
             }
             guard changed else { return }
             let final = tracks

@@ -438,6 +438,8 @@ final class PlaybackEngine: @unchecked Sendable {
     let state = RenderState()
     let decoder: Decoder
     let rate: Double
+    /// The headphone equalizer, at the stream's rate (EQShared holds its settings across engines).
+    let eq: EQProcessor
     private var source: AVAudioSourceNode!
     private let control = DispatchQueue(label: "CD control")
 
@@ -448,11 +450,13 @@ final class PlaybackEngine: @unchecked Sendable {
         let seconds = ProcessInfo.processInfo.environment["CD_RING_SECONDS"].flatMap(Double.init) ?? 20
         ring = Ring(seconds: seconds, rate: rate, maxFrames: 1 << 21)
         decoder = Decoder(ring: ring, rate: rate, state: state)
+        eq = EQProcessor(rate: rate)
+        eq.reset()
         let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
-        let ring = ring, state = state
+        let ring = ring, state = state, eq = eq
         state.step = Float(1 / (0.010 * rate))   // 10 ms fades
         source = AVAudioSourceNode(format: fmt) { isSilence, _, frameCount, abl -> OSStatus in
-            Self.render(ring: ring, state: state, frames: Int(frameCount), abl: abl, isSilence: isSilence)
+            Self.render(ring: ring, state: state, eq: eq, frames: Int(frameCount), abl: abl, isSilence: isSilence)
         }
         engine.attach(source)
         if manual {
@@ -467,7 +471,7 @@ final class PlaybackEngine: @unchecked Sendable {
     deinit { decoder.shutdown() }
 
     /// Real-time thread. No locks, no allocation.
-    private static func render(ring: Ring, state: RenderState, frames: Int,
+    private static func render(ring: Ring, state: RenderState, eq: EQProcessor, frames: Int,
                                abl: UnsafeMutablePointer<AudioBufferList>, isSilence: UnsafeMutablePointer<ObjCBool>) -> OSStatus {
         let list = UnsafeMutableAudioBufferListPointer(abl)
         let L = list[0].mData!.assumingMemoryBound(to: Float.self)
@@ -476,6 +480,7 @@ final class PlaybackEngine: @unchecked Sendable {
         if state.hold.load(ordering: .acquiring) || (target == 0 && state.gain == 0) {
             L.update(repeating: 0, count: frames)
             if R != L { R.update(repeating: 0, count: frames) }
+            if state.gain != 0 || !state.silent.load(ordering: .relaxed) { eq.reset() }
             state.gain = 0
             state.silent.store(true, ordering: .releasing)
             isSilence.pointee = true
@@ -488,10 +493,18 @@ final class PlaybackEngine: @unchecked Sendable {
         var g = state.gain
         let step = state.step
         for i in 0..<n {
-            if g != target { g = target > g ? min(target, g + step) : max(target, g - step) }
             let idx = ((r + i) & mask) * 2
-            L[i] = data[idx] * g
-            R[i] = data[idx + 1] * g
+            L[i] = data[idx]
+            R[i] = data[idx + 1]
+        }
+        // The equalizer works on the stream itself; the fades come after it.
+        eq.process(L, R, n)
+        if g != target || g != 1 {
+            for i in 0..<n {
+                if g != target { g = target > g ? min(target, g + step) : max(target, g - step) }
+                L[i] *= g
+                if R != L { R[i] *= g }
+            }
         }
         if n < frames {
             (L + n).update(repeating: 0, count: frames - n)

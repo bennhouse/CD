@@ -71,6 +71,8 @@ final class DiscNSView: NSView {
     private var labelText = ""
     /// Size while lifted.
     static let liftScale: CGFloat = 1.035
+    /// The shadow at rest, as a share of the hovered one: always there, stronger on hover.
+    static let restShadow: Float = 0.45
     private var cover: CGImage?
     private var faceSize: CGFloat = 0
     private var hasFace = false
@@ -124,6 +126,26 @@ final class DiscNSView: NSView {
         root.add(g, forKey: "exit")
     }
 
+    /// The shadow on the black window: the cover's average colour, lightened. A dark cover (or a
+    /// grey one) gets a light grey instead, so the shadow still shows without standing out.
+    static func glowColor(of image: CGImage) -> CGColor {
+        // The cover's dominant colour (the same one that tints the app): an average turns a dark cover with
+        // a bright motif into grey.
+        if let a = Accent.from(image) { return a.dark.cgColor }
+        var px = [UInt8](repeating: 0, count: 4)
+        let grey = CGColor(gray: 0.72, alpha: 1)
+        guard let ctx = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return grey }
+        ctx.interpolationQuality = .medium
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let c = NSColor(srgbRed: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255, blue: CGFloat(px[2]) / 255, alpha: 1)
+        var h: CGFloat = 0, sat: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        c.getHue(&h, saturation: &sat, brightness: &b, alpha: &a)
+        if b < 0.25 || sat < 0.12 { return grey }
+        return NSColor(hue: h, saturation: min(sat, 0.55), brightness: max(b, 0.8), alpha: 1).cgColor
+    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -134,12 +156,15 @@ final class DiscNSView: NSView {
         layer?.addSublayer(stack)
         for l in [shadowLayer, disc, labelLayer] { stack.addSublayer(l) }
         disc.contentsGravity = .resizeAspect
+        // A hairline ring round the edge keeps the disc defined on the black window.
+        disc.borderWidth = 0.75
+        disc.borderColor = NSColor(white: 1, alpha: 0.12).cgColor
         // At rest the disc lies flat in its housing: no shadow. Lifted, a soft shadow below it.
         shadowLayer.shadowColor = NSColor.black.cgColor
-        shadowLayer.shadowOpacity = 0.32
-        shadowLayer.shadowRadius = 13
-        shadowLayer.shadowOffset = CGSize(width: 0, height: -6)
-        shadowLayer.opacity = 0
+        shadowLayer.shadowOpacity = 0.28
+        shadowLayer.shadowRadius = 34
+        shadowLayer.shadowOffset = CGSize(width: 0, height: -8)
+        shadowLayer.opacity = Self.restShadow
         labelLayer.opacity = 0
         if let blur = CIFilter(name: "CIGaussianBlur") {
             blur.name = "blur"
@@ -158,7 +183,7 @@ final class DiscNSView: NSView {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             stack.removeAnimation(forKey: "lift")
-            shadowLayer.opacity = on ? 1 : 0
+            fadeShadow(to: shadowTarget, duration: 0.25)
             labelLayer.opacity = on ? 1 : 0
             stack.transform = on ? CATransform3DMakeScale(Self.liftScale, Self.liftScale, 1) : CATransform3DIdentity
             CATransaction.commit()
@@ -169,8 +194,8 @@ final class DiscNSView: NSView {
         CATransaction.begin()
         CATransaction.setAnimationDuration(dur)
         CATransaction.setAnimationTimingFunction(timing)
-        shadowLayer.opacity = on ? 1 : 0
         CATransaction.commit()
+        fadeShadow(to: shadowTarget, duration: dur)
         if !labelText.isEmpty { animateLabel(on) }
         let from = stack.presentation()?.transform ?? stack.transform
         let to = on ? CATransform3DMakeScale(Self.liftScale, Self.liftScale, 1) : CATransform3DIdentity
@@ -250,6 +275,7 @@ final class DiscNSView: NSView {
         CATransaction.setDisableActions(true)
         let side = min(bounds.width, bounds.height)
         let full = CGRect(x: 0, y: 0, width: side, height: side)
+        disc.cornerRadius = side / 2
         let centre = CGPoint(x: bounds.midX, y: bounds.midY)
         // The stack is scaled about its centre when the disc lifts.
         stack.bounds = bounds
@@ -260,10 +286,22 @@ final class DiscNSView: NSView {
             l.position = local
         }
         let ring = CGMutablePath()
-        ring.addEllipse(in: full)
+        // Wider than the disc, so the shadow spreads further out past its edge...
+        ring.addEllipse(in: full.insetBy(dx: -side * 0.04, dy: -side * 0.04))
         let h = side * Face.hole
-        ring.addEllipse(in: CGRect(x: side / 2 - h, y: side / 2 - h, width: 2 * h, height: 2 * h))
+        // The hole runs the other way round: a shadow path fills by winding, so this leaves it empty
+        // and inside the hole only the blurred edge of the ring's shadow shows.
+        ring.addArc(center: CGPoint(x: side / 2, y: side / 2), radius: h * 2.6, startAngle: 0, endAngle: 2 * .pi, clockwise: true)
+        // ...and with a hole much larger than the CD's, so little of it reaches the centre.
         shadowLayer.shadowPath = ring
+        // Nothing of the shadow inside the CD's own hole: a mask with that hole cut out.
+        let m = CAShapeLayer()
+        let mp = CGMutablePath()
+        mp.addRect(full.insetBy(dx: -side, dy: -side))
+        mp.addEllipse(in: CGRect(x: side / 2 - h, y: side / 2 - h, width: 2 * h, height: 2 * h))
+        m.path = mp
+        m.fillRule = .evenOdd
+        shadowLayer.mask = m
         // Below the hole, as before.
         labelLayer.position = CGPoint(x: local.x, y: local.y - side * 0.24)
         CATransaction.commit()
@@ -273,6 +311,7 @@ final class DiscNSView: NSView {
     func setCover(_ c: CGImage) {
         guard c !== cover else { return }
         cover = c
+        shadowLayer.shadowColor = Self.glowColor(of: c)
         hasFace = false
         needsLayout = true
     }
@@ -296,12 +335,36 @@ final class DiscNSView: NSView {
         return v0 + (v1 - v0) * (t - t0) / d
     }
 
+    /// Full while the CD is lifted or playing, the resting level otherwise.
+    private var shadowTarget: Float { lifted || spinning ? 1 : Self.restShadow }
+
+    /// Every change of the shadow is a keyframe from where it is now on screen, never a jump: lifted
+    /// it is full, otherwise (still or playing) it goes back to the resting level.
+    private func fadeShadow(to target: Float, duration: Double) {
+        let from = shadowLayer.presentation()?.opacity ?? shadowLayer.opacity
+        shadowLayer.removeAnimation(forKey: "shadow")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shadowLayer.opacity = target
+        CATransaction.commit()
+        guard abs(from - target) > 0.001 else { return }
+        let a = CAKeyframeAnimation(keyPath: "opacity")
+        a.values = [from, target]
+        a.keyTimes = [0, 1]
+        a.timingFunctions = [CAMediaTimingFunction(controlPoints: 0.3, 0, 0.2, 1)]
+        a.duration = duration
+        shadowLayer.add(a, forKey: "shadow")
+    }
+
     func setSpinning(_ on: Bool) {
         guard on != spinning else { return }
         spinning = on
+        // Playing, the shadow strengthens as on hover; stopped or paused it goes back to rest.
+        fadeShadow(to: shadowTarget, duration: 0.45)
         let now = CACurrentMediaTime()
         let vNow = speed(at: now)
-        let target = on ? Self.speed : 0
+        // Reduce Motion: the CD doesn't turn (its shadow still says it's playing).
+        let target = on && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? Self.speed : 0
         let angle = (disc.presentation()?.value(forKeyPath: "transform.rotation.z") as? Double)
             ?? (disc.value(forKeyPath: "transform.rotation.z") as? Double) ?? 0
         let dur = Self.ramp * abs(target - vNow) / abs(Self.speed)

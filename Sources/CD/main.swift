@@ -10,7 +10,7 @@ struct CDApp: App {
         Window("CD", id: "main") {
             ContentView()
         }
-        .defaultSize(width: 420, height: 470)
+        .defaultSize(width: 390, height: 430)
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
             CommandGroup(replacing: .newItem) {
@@ -27,26 +27,47 @@ struct CDApp: App {
                     .disabled(player.state == .stopped)
                 Button("Previous Track") { player.previous() }.keyboardShortcut(.leftArrow)
                     .disabled(player.state == .stopped)
+                Divider()
+                EQMenuItems()
             }
         }
+    }
+}
+
+/// The equalizer's menu items, in a view of their own so that moving a band doesn't rebuild the menus.
+struct EQMenuItems: View {
+    @ObservedObject private var sizer = WindowSizer.shared
+    @ObservedObject private var eq = EQSwitch.shared
+    @ObservedObject private var player = Player.shared
+
+    var body: some View {
+        Button(sizer.eqOpen ? "Hide Equalizer" : "Show Equalizer") { sizer.toggleEQ() }
+            .keyboardShortcut("e", modifiers: [.command, .option])
+        Button(eq.on ? "Turn Equalizer Off" : "Turn Equalizer On") { Equalizer.shared.toggle() }
+            .keyboardShortcut("e", modifiers: .command)
+            .disabled(player.tracks.isEmpty)
     }
 }
 
 /// The queue: double click a track to play it, drag to reorder.
 struct QueuePanel: View {
     @ObservedObject private var player = Player.shared
+    /// Left edge of the number column's two-digit numbers (measured), so the header lines up with them.
+    static let titleInset: CGFloat = 20
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Queue").font(.headline).tone(.primary)
+                Text("Tracks").font(.system(size: TypeScale.large, weight: .semibold)).foregroundStyle(Color.white.opacity(0.92))
                 Spacer()
                 if let t = player.current { TimeLabel(duration: t.duration) }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
-            Divider().padding(.horizontal, 12)
+            // "Tracks" starts on the number column, level with the left edge of a two-digit number.
+            .padding(.leading, Self.titleInset)
+            .padding(.trailing, 20)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+            Hairline().padding(.horizontal, 12)
             // No selection: a track is played with the ▶ that replaces its number on hover; rows are
             // dragged to reorder. The playing track is marked in the accent colour.
             List {
@@ -65,14 +86,20 @@ struct QueuePanel: View {
                         )
                 }
                 .onMove { player.move(from: $0, to: $1) }
+                // Empty room after the last track, so the list does not end flush with the window.
+                Color.clear
+                    .frame(height: 28)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                    .accessibilityHidden(true)
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .background(OverlayScroller())
         }
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.quaternary.opacity(0.5)))
-        .padding(.vertical, 11)
-        .padding(.trailing, 11)
-        .padding(.leading, 3)
+        // On the window's black, divided from the player by a thin line only.
+        .overlay(alignment: .leading) { Hairline(vertical: true) }
     }
 }
 
@@ -81,7 +108,7 @@ struct TimeLabel: View {
     let duration: Double
     var body: some View {
         Text("\(Format.time(Double(clock.seconds))) / \(Format.time(duration))")
-            .font(.callout).monospacedDigit().tone(.secondary)
+            .font(.system(size: TypeScale.body)).monospacedDigit().tone(Color.quiet)
     }
 }
 
@@ -96,17 +123,18 @@ struct QueueRow: View {
 
     var body: some View {
         let showPlay = hover && !failed && !(current && playing)
-        HStack(spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             // The number column keeps its size whatever it shows, so rows never move: the number, the
             // speaker of the playing track and the hover ▶ are drawn on top of each other.
+            // Small and light, centred in its column: right under the speaker of the playing track.
             Text("\(track.number ?? index)")
-                .monospacedDigit()
-                .tone(.tertiary)
+                .font(.system(size: TypeScale.body, weight: .medium).monospacedDigit())
+                .tone(Color.white.opacity(0.6))
                 .opacity(current || showPlay ? 0 : 1)
-                .frame(width: 24, alignment: .center)
+                .frame(width: 22, alignment: .center)
                 .overlay {
                     Image(systemName: playing ? "speaker.wave.2.fill" : "speaker.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.tint)
                         .opacity(current && !showPlay ? 1 : 0)
                 }
@@ -121,15 +149,23 @@ struct QueueRow: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.tint)
+                    .accessibilityLabel("Play \(track.title)")
                     .scaleEffect(showPlay ? 1 : 0.7)
                     .opacity(showPlay ? 1 : 0)
                     .allowsHitTesting(showPlay)
                 }
-            Text(track.title).fontWeight(current ? .semibold : .regular).tone(failed ? .tertiary : .primary).lineLimit(1)
-            Spacer(minLength: 6)
-            Text(failed ? "Can't play" : Format.time(track.duration)).monospacedDigit().font(.callout).tone(.secondary)
+            // Fixed columns: the title takes what the number and the time leave, so every row has
+            // the same width and the times line up.
+            Text(track.title).font(.system(size: TypeScale.large, weight: current ? .semibold : .regular)).foregroundStyle(Color.white.opacity(failed ? 0.4 : 0.95)).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            // A step smaller than the title, in fixed-width digits, quieter.
+            Text(failed ? "Can't play" : Format.time(track.duration))
+                .font(.system(size: TypeScale.body, weight: .medium).monospacedDigit())
+                .tone(Color.white.opacity(0.6))
+                .fixedSize()
+                .frame(minWidth: 38, alignment: .trailing)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 7)
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
@@ -185,8 +221,10 @@ enum Actions {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) { NSScroller.forceOverlay }
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
+            _ = Equalizer.shared   // the saved settings reach the audio before anything plays
             Snapshots.startIfRequested()
             let env = ProcessInfo.processInfo.environment
             let args = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") && FileManager.default.fileExists(atPath: $0) }
@@ -212,6 +250,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "--tags" {
+    // CD --tags FILE|FOLDER...: the tags the app reads for each file.
+    for t in Library.sort(Library.audioFiles(in: CommandLine.arguments.dropFirst(2).map { URL(fileURLWithPath: $0) }).compactMap(Library.read)) {
+        let n: String = t.number.map { String($0) } ?? "-"
+        let d: String = t.disc.map { "disc " + String($0) } ?? "-"
+        let parts: [String] = [n, t.title, t.artist ?? "-", t.album ?? "-", t.albumArtist ?? "-", d, t.year ?? "-", t.genre ?? "-"]
+        print(parts.joined(separator: " | "))
+    }
+    exit(0)
+}
 if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "--accent" {
     // CD --accent IMAGE|AUDIO|FOLDER...: the accent colour of each cover and its contrast.
     for a in CommandLine.arguments.dropFirst(2) {

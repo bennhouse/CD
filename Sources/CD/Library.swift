@@ -54,7 +54,14 @@ enum Library {
         if AudioFileGetProperty(fid, kAudioFilePropertyInfoDictionary, &size, &dict) == noErr, let d = dict?.takeRetainedValue() as? [String: Any] {
             info = d
         }
-        func s(_ k: String) -> String? { (info[k] as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
+        // WAV and AIFF keep their tags in chunks Core Audio skips or misreads (LIST/INFO, id3): read
+        // here, they win. Core Audio decodes the UTF-8 that ffmpeg writes in INFO as Latin-1 ("RenholdÃ«r").
+        if ["wav", "wave", "aif", "aiff", "aifc"].contains(url.pathExtension.lowercased()) {
+            for (k, v) in ChunkTags.read(url) { info[k] = v }
+        }
+        func s(_ k: String) -> String? {
+            (info[k] as? String).map(repairMojibake).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        }
 
         var duration: Double = 0
         var asbd = AudioStreamBasicDescription()
@@ -76,17 +83,41 @@ enum Library {
         if AudioFileGetProperty(fid, kAudioFilePropertySourceBitDepth, &size, &bits) != noErr || bits == 0 { bits = asbd.mBitsPerChannel }
 
         func num(_ v: String?) -> Int? { v.flatMap { Int($0.split(separator: "/").first?.trimmingCharacters(in: .whitespaces) ?? "") } }
+        let number = num(s("track number")) ?? numberFromName(url)
         return Track(url: url,
-                     title: s("title") ?? url.deletingPathExtension().lastPathComponent,
+                     title: stripNumber(s("title") ?? url.deletingPathExtension().lastPathComponent, number),
                      artist: s("artist"),
                      album: s("album"),
-                     albumArtist: nil,
-                     number: num(s("track number")) ?? numberFromName(url),
-                     disc: nil,
+                     albumArtist: s("album artist"),
+                     number: number,
+                     disc: num(s("disc")),
                      year: (s("year") ?? s("recorded date")).map { String($0.prefix(4)) },
                      genre: s("genre"),
                      duration: duration,
                      format: formatName(asbd, bits: Int(bits)))
+    }
+
+    /// UTF-8 text that was decoded as Latin-1 somewhere ("BreÃ±a"): turned back into what it was ("Breña").
+    /// Only when every character fits in Latin-1 and those bytes are valid UTF-8 with multi-byte
+    /// sequences, which ordinary Latin-1 text (a lone "é", "ü") practically never is.
+    static func repairMojibake(_ s: String) -> String {
+        guard s.unicodeScalars.contains(where: { $0.value >= 0xC2 && $0.value <= 0xF4 }),
+              let bytes = s.data(using: .isoLatin1),
+              let fixed = String(data: bytes, encoding: .utf8), fixed != s else { return s }
+        return fixed
+    }
+
+    /// "01 Everything's Fine" → "Everything's Fine" when 01 is the track's own number (rippers often write
+    /// the file name into the title tag; the queue shows the number in its own column).
+    static func stripNumber(_ title: String, _ number: Int?) -> String {
+        guard let number else { return title }
+        let digits = title.prefix { $0.isNumber }
+        guard !digits.isEmpty, Int(digits) == number else { return title }
+        var rest = title.dropFirst(digits.count)
+        let seps: Set<Character> = [" ", ".", "-", "_", ")"]
+        guard let f = rest.first, seps.contains(f) else { return title }
+        while let c = rest.first, seps.contains(c) { rest = rest.dropFirst() }
+        return rest.isEmpty ? title : String(rest)
     }
 
     /// "01 Name", "1. Name", "1-03 Name".

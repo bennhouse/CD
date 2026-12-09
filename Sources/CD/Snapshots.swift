@@ -67,12 +67,54 @@ extension Snapshots {
                             p.move(from: IndexSet(integer: p.tracks.count - 1), to: cur + 1)
                         }
                     case "quit": NSApp.terminate(nil)
+                    case "maxlog":
+                        if let w = WindowSizer.shared.window { log("drag limit now \(w.contentMaxSize) frame \(w.frame.size)"); log("delegate \(type(of: w.delegate as Any)) proposes 3000x3000 -> \(String(describing: w.delegate?.windowWillResize?(w, to: NSSize(width: 3000, height: 3000))))") }
                     case "open1", "open2": if let o = ProcessInfo.processInfo.environment["CD_" + action.uppercased()] { p.open([URL(fileURLWithPath: o)]) }
                     case "hover": NotificationCenter.default.post(name: .cdDebugHover, object: true)
                     case "unhover": NotificationCenter.default.post(name: .cdDebugHover, object: false)
+                    case "eqopen": WindowSizer.shared.setEQ(true)
+                    case "eqclose": WindowSizer.shared.setEQ(false)
+                    case "eqtoggle": WindowSizer.shared.toggleEQ()
+                    case "eqon": Equalizer.shared.setOn(true)
+                    case "eqoff": Equalizer.shared.setOn(false)
+                    case "eqturn":
+                        // A horizontal drag on the Bass knob: 30 moves of 4 pt to the right over half a second.
+                        func find(_ v: NSView) -> EQKnobView? {
+                            if let k = v as? EQKnobView, k.title == "Bass" { return k }
+                            for s in v.subviews { if let k = find(s) { return k } }
+                            return nil
+                        }
+                        guard let w = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 300 }), let root = w.contentView?.superview,
+                              let knob = find(root) else { break }
+                        func ev(_ type: CGEventType, dx: Int64) -> NSEvent? {
+                            let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: .left)
+                            e?.setIntegerValueField(.mouseEventDeltaX, value: dx)
+                            e?.setIntegerValueField(.mouseEventClickState, value: 1)
+                            return e.flatMap { NSEvent(cgEvent: $0) }
+                        }
+                        if let d = ev(.leftMouseDown, dx: 0) { knob.mouseDown(with: d) }
+                        for k in 1...30 {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + Double(k) / 60) {
+                                MainActor.assumeIsolated {
+                                    if let e = ev(.leftMouseDragged, dx: 4) { knob.mouseDragged(with: e) }
+                                    if k == 30, let u = ev(.leftMouseUp, dx: 0) { knob.mouseUp(with: u) }
+                                }
+                            }
+                        }
+                    case "eqdrag":
+                        // A one-second drag of the bass from −6 to +6 dB at 120 updates a second, then back to 0.
+                        for k in 0...120 {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + Double(k) / 120) {
+                                MainActor.assumeIsolated { Equalizer.shared.set(.bass, k == 120 ? 0 : -6 + Double(k) / 10) }
+                            }
+                        }
                     default:
                         if action.hasPrefix("jump"), let n = Int(action.dropFirst(4)), n >= 1, n <= p.tracks.count { p.jump(to: p.tracks[n - 1].id) }
                         if action.hasPrefix("seek"), let s = Double(action.dropFirst(4)) { p.seek(to: s) }
+                        // eqbass3, eqbody-2, eqpresence1.5
+                        for b in EQBand.allCases where action.hasPrefix("eq\(b)") {
+                            if let v = Double(action.dropFirst(2 + "\(b)".count)) { Equalizer.shared.set(b, v) }
+                        }
                     }
                     log("action \(action)")
                     if ProcessInfo.processInfo.environment["CD_FRAMELOG"] == "1" { FrameLog.watch(action, seconds: 1.5) }
@@ -84,7 +126,7 @@ extension Snapshots {
         }
     }
 
-    /// After each action (CD_BURST=1): composited window images every 1/30 s, and the window width.
+    /// After each action (CD_BURST=1): composited window images every 1/30 s, and the window's width, left edge, height and top edge.
     static func burst(dir: String, name: String, seconds: Double) {
         var n = 0
         let t0 = CACurrentMediaTime()
@@ -96,7 +138,7 @@ extension Snapshots {
                     try? NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])?
                         .write(to: URL(fileURLWithPath: String(format: "%@/burst-%@-%03d.png", dir, name, n)))
                 }
-                widths.append(String(format: "%.3f %.1f %.1f", CACurrentMediaTime() - t0, w.frame.width, w.frame.minX))
+                widths.append(String(format: "%.3f %.1f %.1f %.1f %.1f", CACurrentMediaTime() - t0, w.frame.width, w.frame.minX, w.frame.height, w.frame.maxY))
                 n += 1
                 if CACurrentMediaTime() - t0 > seconds {
                     timer.invalidate()

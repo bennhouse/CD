@@ -6,6 +6,8 @@ import AVFoundation
 /// rendering and writes what the output would hear. `--rate` sets the output rate (the engine's mixer
 /// then converts, as it does for a device at another rate). `--reorder-at` moves the last track right
 /// after the one playing after that many seconds of output (tests dropping the lookahead).
+/// `--eq bass=6,body=0,presence=-2` sets the equalizer from the start; `--eq-at "5:bass=6;8:off;10:on"`
+/// changes it at those seconds of output (bands not named keep their value).
 enum CLI {
     static func render(_ args: [String]) -> Int32 {
         var a = args
@@ -15,6 +17,23 @@ enum CLI {
         }
         let outRate = opt("--rate").flatMap(Double.init)
         let reorderAt = opt("--reorder-at").flatMap(Double.init)
+        var eqGains = [0.0, 0.0, 0.0], eqOn = true
+        func applyEQ(_ spec: String) {
+            for part in spec.split(separator: ",") {
+                if part == "off" { eqOn = false; continue }
+                if part == "on" { eqOn = true; continue }
+                let kv = part.split(separator: "=")
+                guard kv.count == 2, let v = Double(kv[1]), let b = EQBand.allCases.first(where: { "\($0)" == kv[0] }) else { continue }
+                eqGains[b.rawValue] = v
+            }
+            EQShared.shared.set(eqGains, on: eqOn)
+        }
+        if let e = opt("--eq") { applyEQ(e) }
+        var eqEvents: [(Double, String)] = (opt("--eq-at") ?? "").split(separator: ";").compactMap { ev in
+            let p = ev.split(separator: ":", maxSplits: 1)
+            guard p.count == 2, let t = Double(p[0]) else { return nil }
+            return (t, String(p[1]))
+        }.sorted { $0.0 < $1.0 }
         guard a.count >= 2 else { print("usage: CD --render OUT.wav [--rate HZ] FILES"); return 2 }
         let out = URL(fileURLWithPath: a[0])
         var tracks = Library.sort(Library.audioFiles(in: a.dropFirst().map { URL(fileURLWithPath: $0) }).compactMap(Library.read))
@@ -47,6 +66,11 @@ enum CLI {
                     lastID = p.id
                     let t = tracks.first { $0.id == p.id }
                     log.append(String(format: "%10.3f s  %@", Double(total) / fmt.sampleRate, t?.url.lastPathComponent ?? "?"))
+                }
+                while let ev = eqEvents.first, Double(total) / fmt.sampleRate >= ev.0 {
+                    eqEvents.removeFirst()
+                    applyEQ(ev.1)
+                    log.append(String(format: "%10.3f s  (eq %@)", Double(total) / fmt.sampleRate, ev.1))
                 }
                 if let r = reorderAt, !reordered, Double(total) / fmt.sampleRate >= r {
                     reordered = true
