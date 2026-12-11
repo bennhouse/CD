@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1
 
 - Headphone equalizer, closed by default: "EQ" after the album's details (or ⌥⌘E) opens it below the disc; the window grows downwards and nothing above moves. Three knobs (Bass shelf at 105 Hz, Body bell at 500 Hz, Presence shelf at 5 kHz, ±6 dB): drag sideways or up to turn them, ⌥ for fine steps, double click for 0 dB. A switch (⌘E) turns it off for A/B listening. The level is lowered by the response's peak so boosts don't clip (shown next to the switch). Settings are kept between launches.
 - The equalizer runs inside the audio callback: opening the panel or turning a knob never touches the stream; changes glide (≈30 ms, coefficients interpolated per sample), so there are no clicks or zipper noise. Off or flat, the output is bit for bit what it was without it (`--render --eq …/--eq-at …` to test).
