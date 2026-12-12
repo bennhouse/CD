@@ -183,6 +183,9 @@ final class Decoder: @unchecked Sendable {
 
     var failedIDs: Set<UUID> { lock.withLock { $0.failed } }
 
+    /// The files are back (a disk reconnected): every track may be tried again.
+    func clearFailed() { lock.withLock { $0.failed.removeAll() } }
+
     // MARK: decoder thread
 
     private func loop() {

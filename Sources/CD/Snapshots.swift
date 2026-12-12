@@ -60,6 +60,7 @@ extension Snapshots {
                     case "pause": p.pause()
                     case "stop": p.stop()
                     case "eject": p.eject()
+                    case "recheck": p.checkFiles()
                     case "skip": p.skip()
                     case "previous": p.previous()
                     case "move":

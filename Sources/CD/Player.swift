@@ -31,6 +31,8 @@ final class Player: ObservableObject {
     @Published private(set) var queueVisible = false
     @Published private(set) var loading = false
     @Published private(set) var failed: Set<UUID> = []
+    /// None of the album's files can be read: its disk was disconnected, or they were moved.
+    @Published private(set) var missing = false
     /// Changes once per album opened, when its tracks and cover are both ready.
     @Published private(set) var albumToken = UUID()
     /// 0…1 from the title bar slider; 1 is the standard level (no gain). The slider follows a
@@ -57,7 +59,43 @@ final class Player: ObservableObject {
     private var configObserver: NSObjectProtocol?
     let muted = ProcessInfo.processInfo.environment["CD_MUTE"] == "1"
 
-    init() { setUpRemoteCommands() }
+    init() {
+        setUpRemoteCommands()
+        // A disk comes or goes: the album may have gone with it, or come back.
+        let ws = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didUnmountNotification, NSWorkspace.didMountNotification] {
+            ws.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    let p = Player.shared
+                    if !p.checkFiles(), p.state != .stopped { p.stop() }
+                }
+            }
+        }
+    }
+
+    // MARK: missing files
+
+    /// Checks that the album's files are still there and updates `missing`. True when at least one
+    /// can be read. Coming back, the tracks that failed meanwhile may be played again.
+    @discardableResult
+    func checkFiles() -> Bool {
+        guard !tracks.isEmpty else { missing = false; return true }
+        let fm = FileManager.default
+        let ok = tracks.contains { fm.isReadableFile(atPath: $0.url.path) }
+        if ok && missing {
+            failed = []
+            engine?.decoder.clearFailed()
+        }
+        if missing == ok { withAnimation(.easeInOut(duration: 0.35)) { missing = !ok } }
+        Snapshots.log("checkFiles: \(ok ? "found" : "missing")")
+        return ok
+    }
+
+    /// The disk the album is on, when it isn't the startup disk ("/Volumes/Name/…" → "Name").
+    var volumeName: String? {
+        guard let c = tracks.first?.url.pathComponents, c.count > 3, c[1] == "Volumes" else { return nil }
+        return c[2]
+    }
 
     // MARK: album info
 
@@ -109,6 +147,7 @@ final class Player: ObservableObject {
                 self.setTracks(sorted)
                 self.userReordered = false
                 self.failed = []
+                self.missing = false
                 self.loading = false
                 let t0 = CACurrentMediaTime()
                 self.albumToken = token
@@ -153,9 +192,11 @@ final class Player: ObservableObject {
         switch state {
         case .playing: return
         case .paused:
+            guard checkFiles() else { stop(); return }
             engine?.resume()
             setState(.playing)
         case .stopped:
+            guard checkFiles() else { return }
             guard let first = tracks.first(where: { !failed.contains($0.id) }) else { return }
             start(at: first.id)
         }
@@ -169,6 +210,7 @@ final class Player: ObservableObject {
         tracks = []
         cover = nil
         failed = []
+        missing = false
         userReordered = false
         engine?.setQueue([])
         withAnimation(.easeInOut(duration: 0.6)) { accent = nil }
@@ -228,6 +270,8 @@ final class Player: ObservableObject {
 
     private func start(at id: UUID) {
         guard let t = tracks.first(where: { $0.id == id }) else { return }
+        // Files gone: say so below the disc instead of opening the queue for a stream that ends at once.
+        guard checkFiles() else { return }
         let rate = sampleRate(t.url) ?? 44100
         if engine == nil || engine!.rate != rate {
             engine?.stop()
@@ -274,7 +318,7 @@ final class Player: ObservableObject {
 
     private func tick() {
         guard let engine else { return }
-        if engine.finished && state == .playing { stop(); return }
+        if engine.finished && state == .playing { stop(); checkFiles(); return }
         let f = engine.decoder.failedIDs
         if f != failed { failed = f }
         guard let pos = engine.decoder.position() else { return }

@@ -822,6 +822,8 @@ struct DiscStage: View {
             DiscView(cover: cover, spinning: current && player.state == .playing, lifted: lifted, animateLift: current,
                      label: "", enterFrom: enterFrom, exitBy: exitBy)
                 .frame(width: side, height: side)
+                .opacity(current && player.missing ? 0.45 : 1)
+                .animation(.easeInOut(duration: 0.35), value: player.missing)
                 .allowsHitTesting(false)
         } else if !c.isEmpty {
             // An album without a cover: a plain light disc, which lifts like the others.
@@ -843,23 +845,38 @@ struct DiscStage: View {
     /// and the album moves to the second, before the artist. Texts change in place, never moving: the
     /// old one fades out blurring, the new one fades in coming into focus.
     private func info(_ c: AlbumCard, current: Bool) -> some View {
+        // The album's files can't be found (its disk was disconnected): said here, with a way to look again.
+        let missing = current && !c.isEmpty && player.missing
         let track = current && player.state != .stopped ? player.current : nil
-        let title = track?.title ?? c.title
-        let subtitle: String? = track != nil ? ([c.title] + [c.subtitle].compactMap { $0 }).joined(separator: " · ") : c.subtitle
+        let title = missing ? "Can't Find the Files" : track?.title ?? c.title
+        let subtitle: String? = missing
+            ? (player.volumeName.map { "“\($0)” isn't connected." } ?? "\(c.title) was moved or deleted.")
+            : track != nil ? ([c.title] + [c.subtitle].compactMap { $0 }).joined(separator: " · ") : c.subtitle
         return VStack(spacing: 3) {
             BlurSwap(value: title) {
-                Text(title)
-                    .font(.system(size: TypeScale.title, weight: .bold))
-                    .foregroundStyle(Color.white.opacity(c.isEmpty ? 0.55 : 1))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    if missing {
+                        Image(systemName: "externaldrive.badge.questionmark")
+                            .font(.system(size: TypeScale.title - 3, weight: .semibold))
+                            .foregroundStyle(Color.soft)
+                    }
+                    Text(title)
+                        .font(.system(size: TypeScale.title, weight: .bold))
+                        .foregroundStyle(Color.white.opacity(c.isEmpty ? 0.55 : 1))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(1)
+                }
             }
             if let s = subtitle {
                 BlurSwap(value: s) {
                     Text(s).font(.system(size: c.isEmpty ? TypeScale.body : TypeScale.large)).tone(Color.soft).lineLimit(1)
                 }
             }
-            if let d = c.details {
+            if missing {
+                CheckAgainButton { player.checkFiles() }
+                    .padding(.top, 4)
+                    .transition(.blurFade.animation(.easeOut(duration: 0.3)))
+            } else if let d = c.details {
                 // At rest only the essentials. Hovered, the rest comes in on their right: the line is centred,
                 // so the essentials glide left to make room while the new part fades in, quickly.
                 let brief = c.brief ?? d
@@ -880,6 +897,37 @@ struct DiscStage: View {
     }
 }
 
+
+/// "Check Again" below the disc when the album's files are missing. The arrow turns once per click.
+struct CheckAgainButton: View {
+    let action: () -> Void
+    @State private var turns = 0.0
+    @State private var hovered = false
+
+    var body: some View {
+        Button {
+            withAnimation(.timingCurve(0.3, 0, 0.2, 1, duration: 0.6)) { turns += 1 }
+            action()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: TypeScale.small, weight: .semibold))
+                    .rotationEffect(.degrees(turns * 360))
+                Text("Check Again")
+                    .font(.system(size: TypeScale.body, weight: .medium))
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(.regularMaterial))
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(hovered ? 0.22 : 0.12), lineWidth: 0.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(hovered ? Color.white : Color.soft)
+        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovered = h } }
+        .accessibilityHint("Looks for the album's files again")
+    }
+}
 
 /// Where the CD goes: a frosted, recessed disc. It never moves, lifts or casts a shadow.
 struct Housing: View {

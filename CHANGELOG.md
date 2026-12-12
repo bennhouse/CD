@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2
+
+- Missing files: when the album's disk is disconnected (or its files moved), pressing play no longer opens the queue for an instant and slams it shut. Below the disc it says "Can't Find the Files", with a drive symbol, the name of the disk that isn't connected and a "Check Again" button; the disc is dimmed.
+- CD notices on its own when a disk is ejected or plugged in: a CD playing or paused from a disk that goes away stops and shows the message, and plugging the disk back in clears it without pressing anything.
+
 ## 1.1
 
 - Headphone equalizer, closed by default: "EQ" after the album's details (or ⌥⌘E) opens it below the disc; the window grows downwards and nothing above moves. Three knobs (Bass shelf at 105 Hz, Body bell at 500 Hz, Presence shelf at 5 kHz, ±6 dB): drag sideways or up to turn them, ⌥ for fine steps, double click for 0 dB. A switch (⌘E) turns it off for A/B listening. The level is lowered by the response's peak so boosts don't clip (shown next to the switch). Settings are kept between launches.
